@@ -196,6 +196,29 @@ pub fn left_content_end(bar: HWND, bar_rect: RECT, notify: HWND, msg: u32) -> Op
     items(bar, bar_rect, notify, msg, LEFT_REFRESH).map(|v| left_chain_end(&v, bar_rect.left, bar_rect.bottom - bar_rect.top))
 }
 
+/// Screen x right after the task buttons, wherever they are: the run at the taskbar's left end
+/// (Start and the task buttons when the icons are aligned left), or with `centred` icons the run
+/// that starts at the first item after it (see first_item_start). `bar_left` when there are none.
+pub fn task_buttons_end(items: &[(i32, i32)], bar_left: i32, bar_h: i32, centred: bool) -> i32 {
+    let chain = left_chain_end(items, bar_left, bar_h);
+    if !centred {
+        return chain;
+    }
+    let start = first_item_start(items, bar_left, bar_h, i32::MAX, &[]);
+    let after: Vec<(i32, i32)> = items.iter().copied().filter(|&(l, _)| l >= start).collect();
+    left_chain_end(&after, start, bar_h).max(chain)
+}
+
+/// The taskbar's items (left, right), screen x, with where its task buttons end (see
+/// task_buttons_end). None until the first answer (then `notify` gets `msg`). Horizontal
+/// taskbars only.
+pub fn items_and_buttons_end(bar: HWND, bar_rect: RECT, notify: HWND, msg: u32, max_age: Duration, centred: bool) -> Option<(Vec<(i32, i32)>, i32)> {
+    items(bar, bar_rect, notify, msg, max_age).map(|v| {
+        let end = task_buttons_end(&v, bar_rect.left, bar_rect.bottom - bar_rect.top, centred);
+        (v, end)
+    })
+}
+
 /// Screen x right after the last of the taskbar's items before `limit` (the notification area):
 /// the end of the task buttons wherever they are (left or centred). Items overlapping `exclude`
 /// (other programs' widgets, screen x) don't count. None until the first answer.
@@ -499,5 +522,21 @@ mod tests {
         // A second monitor's taskbar to the left of the main one.
         assert_eq!(left_chain_end(&[(-1920, -1876), (-1876, -1832)], -1920, 48), -1832);
         assert_eq!(left_chain_end(&[], 5, 48), 5);
+    }
+
+    #[test]
+    fn task_buttons_end_wherever_they_are() {
+        // Aligned left: Start and the task buttons from the left edge; the weather button next to
+        // the notification area is not one of them.
+        let left = [(0, 44), (44, 88), (88, 132), (1434, 1586)];
+        assert_eq!(task_buttons_end(&left, 0, 48, false), 132);
+        // Centred: the weather button at the left end, Start and the task buttons in the middle,
+        // something else apart near the notification area.
+        let centred = [(12, 160), (700, 744), (744, 788), (788, 832), (1500, 1540)];
+        assert_eq!(task_buttons_end(&centred, 0, 48, true), 832);
+        // Centred, without the weather button.
+        assert_eq!(task_buttons_end(&centred[1..], 0, 48, true), 832);
+        // An empty taskbar.
+        assert_eq!(task_buttons_end(&[], 5, 48, true), 5);
     }
 }

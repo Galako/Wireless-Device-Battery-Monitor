@@ -3173,8 +3173,17 @@ impl App {
                 if lay.offset > 0 {
                     left -= (lay.offset as f32 * s) as i32;
                 }
-                // Other programs' widgets in the taskbar: sit left of them instead of on top.
-                avoid_widgets(bar, left, w, (4.0 * s) as i32)
+                // Other programs' widgets in the taskbar, and the taskbar's own items next to the
+                // notification area (the weather button when the icons are on the left): sit left
+                // of them instead of on top, but never over the task buttons.
+                let pad = (4.0 * s) as i32;
+                let mut others = foreign_widgets(bar);
+                let mut floor = 0;
+                if let Some((items, end)) = tp::items_and_buttons_end(bar, br, self.main, WM_TRAY_PROBED, ROOM_AGE, taskbar_centred()) {
+                    others.extend(items.iter().map(|&(a, b)| (to_client(a), to_client(b))));
+                    floor = to_client(end) + pad;
+                }
+                clear_spot(left, w, pad, &others, floor)
             }
         })
     }
@@ -8207,13 +8216,6 @@ fn foreign_widgets(bar: HWND) -> Vec<(i32, i32)> {
     out
 }
 
-/// Moves a strip of width `w` that would start at `left` further left until it overlaps none
-/// of the other widgets, keeping `gap` px between them.
-fn avoid_widgets(bar: HWND, left: i32, w: i32, gap: i32) -> i32 {
-    let others = foreign_widgets(bar);
-    shift_left_of(left, w, gap, &others)
-}
-
 /// Compact widget, from the pieces (device, height): the tallest icon (a device's first piece)
 /// and the tallest piece under one, over the devices that have both. Used by every device, so all
 /// levels sit on one line (#845, #821).
@@ -8371,6 +8373,16 @@ fn column_layout(pieces: &[(Option<usize>, i32, i32)], w: i32, pad: i32, line_ga
     (out, h, hits)
 }
 
+/// Where a strip `w` wide that would start at `left` sits clear of `others` (`gap` px from them):
+/// moved left past whatever is in its way, but never left of `floor` (the end of the task
+/// buttons). When it would have to go further, it stays at `left` and the room check finds no room.
+fn clear_spot(left: i32, w: i32, gap: i32, others: &[(i32, i32)], floor: i32) -> i32 {
+    let at = shift_left_of(left, w, gap, others);
+    if at < floor { left } else { at }
+}
+
+/// Moves a strip of width `w` that would start at `left` further left until it overlaps none
+/// of `others`, keeping `gap` px between them.
 fn shift_left_of(mut left: i32, w: i32, gap: i32, others: &[(i32, i32)]) -> i32 {
     for _ in 0..16 {
         match others.iter().filter(|(a, b)| *a < left + w && *b > left).map(|(a, _)| *a).min() {
@@ -9489,6 +9501,54 @@ mod tests {
         assert_eq!(shift_left_of(1560, 100, 4, &[(1550, 1650)]), 1446);
         // Two widgets side by side: ends left of both.
         assert_eq!(shift_left_of(1560, 100, 4, &[(1550, 1650), (1400, 1500)]), 1296);
+    }
+
+    /// A Windows 11 taskbar with its icons on the left (Start, task view, 12 task buttons up to
+    /// `buttons_end`) and the weather button next to the notification area, which starts at 1598:
+    /// the items UI Automation reported on such a taskbar, the weather button's parts included.
+    fn left_aligned_bar(buttons_end: i32) -> Vec<(i32, i32)> {
+        let mut v: Vec<(i32, i32)> = (0..buttons_end / 44).map(|i| (i * 44, i * 44 + 44)).collect();
+        v.extend([(1434, 1586), (1442, 1578), (1442, 1578), (1445, 1469), (1477, 1502), (1477, 1523)]);
+        v
+    }
+
+    #[test]
+    fn taskbar_items_push_the_strip_left_of_them() {
+        // 179 px wide, 2 px from the notification area: over the weather button (1434..1586).
+        // Plenty of room between the task buttons (to 616) and it: sits right left of it.
+        assert_eq!(clear_spot(1417, 179, 4, &left_aligned_bar(616), 616 + 4), 1434 - 4 - 179);
+    }
+
+    #[test]
+    fn a_free_spot_is_kept() {
+        assert_eq!(clear_spot(1200, 179, 4, &left_aligned_bar(616), 616 + 4), 1200);
+    }
+
+    #[test]
+    fn the_strip_never_jumps_over_the_task_buttons() {
+        // The task buttons reach 1320: left of the weather button there are only 114 px. Moving
+        // further would put it among or before the task buttons, so it stays (no room there).
+        assert_eq!(clear_spot(1417, 179, 4, &left_aligned_bar(1320), 1320 + 4), 1417);
+    }
+
+    #[test]
+    fn the_strip_never_jumps_over_centred_task_buttons() {
+        // Centred Windows 11 taskbar: the weather button at the left end, 22 centred items up to
+        // 1440. The strip next to the clock (1417..1596) overlaps them: it stays (rings next).
+        let mut items = vec![(12, 160)];
+        items.extend((0..22).map(|i| (472 + i * 44, 516 + i * 44)));
+        let floor = batteryhub::tray_probe::task_buttons_end(&items, 0, 48, true) + 4;
+        assert_eq!(clear_spot(1417, 179, 4, &items, floor), 1417);
+        // The rings (128 px, from 1468) are clear of them as they are.
+        assert_eq!(clear_spot(1468, 128, 4, &items, floor), 1468);
+    }
+
+    #[test]
+    fn the_narrower_ring_style_fits_where_the_full_one_does_not() {
+        // Task buttons to 1276: the 158 px left of the weather button are too few for 179 px,
+        // enough for the 128 px rings.
+        assert_eq!(clear_spot(1417, 179, 4, &left_aligned_bar(1276), 1276 + 4), 1417);
+        assert_eq!(clear_spot(1598 - 128 - 2, 128, 4, &left_aligned_bar(1276), 1276 + 4), 1434 - 4 - 128);
     }
 
     #[test]
