@@ -63,6 +63,18 @@ pub fn low_color(light: bool) -> COLORREF {
     if light { rgb(196, 30, 40) } else { rgb(255, 90, 90) }
 }
 
+/// "Colour by level": red, the caution yellow of Windows (darker on a light taskbar, to stay
+/// readable) or the charging green.
+pub fn band_color(b: crate::settings::LevelBand, light: bool) -> COLORREF {
+    use crate::settings::LevelBand::*;
+    match b {
+        Low => low_color(light),
+        Mid if light => rgb(157, 93, 0),
+        Mid => rgb(252, 225, 0),
+        High => charging_color(light),
+    }
+}
+
 /// Bolt colour for a device on power, None when it runs on battery.
 pub fn bolt_color(s: &DeviceStatus, light: bool) -> Option<COLORREF> {
     if s.is_full() {
@@ -316,6 +328,17 @@ mod tests {
 
     fn dev(percent: i32, charging: bool, full: bool) -> DeviceStatus {
         DeviceStatus { percent, charging, full, ..Default::default() }
+    }
+
+    #[test]
+    fn band_colours() {
+        use crate::settings::LevelBand::*;
+        assert_eq!(band_color(Low, false), low_color(false));
+        assert_eq!(band_color(Low, true), low_color(true));
+        assert_eq!(band_color(High, false), charging_color(false));
+        assert_eq!(band_color(High, true), charging_color(true));
+        assert_eq!(band_color(Mid, false), rgb(252, 225, 0));
+        assert_eq!(band_color(Mid, true), rgb(157, 93, 0));
     }
 
     #[test]

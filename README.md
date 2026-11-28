@@ -103,6 +103,7 @@ Your warning levels, device names, options and battery history are kept either w
 - **Rename a device** (shown everywhere in BatteryHub only; the device itself is not changed).
 - **Battery alerts** let you choose a Windows notification threshold per device (5% by default) independently of the icon colour, or turn the notification off. XInput controllers can also use a configurable vibration alert with a test button.
 - **Charging at a glance:** green ⚡ while charging, blue ⚡ at 100%, red percentage at or below the device's warning level (earbuds: each bud on its own).
+- **Colour by level** (optional, *Widget* → *Colour by level*): the percentage and the ring's arc turn green, yellow or red with the level: red at or below the device's warning level, yellow up to twice it, green above (with the default 15%: 0–15 / 16–30 / 31–100%). The icon keeps its own colour and on power the bolt stays green / blue; earbuds: each bud on its own.
 - **Per-device warning level:** 50 / 40 / 30 / 20 / 15 / 10 / 5%.
 - **Reacts at once** when a receiver, cable or Bluetooth device connects or disconnects, and within ~10 s when a headset on a 2.4 GHz dongle is switched on or off.
 - **Refresh interval** of 1 / 5 / 10 / 30 minutes or 1 hour.
@@ -135,6 +136,7 @@ Your warning levels, device names, options and battery history are kept either w
 | On the strip | Meaning |
 |---|---|
 | **Red** percentage | At or below the device's warning level (default 15%) |
+| **Yellow** / **green** percentage | With *Widget* ▸ *Colour by level* on: up to twice the warning level / above it (the ring's arc too) |
 | **Green ⚡** | Plugged in and charging |
 | **Blue ⚡** | Plugged in and charged to 100% |
 | Dimmed | Asleep (receiver still plugged in), showing the last known value |
@@ -156,9 +158,10 @@ Left click does nothing (on purpose: the strip stays out of the way). **Right cl
 | *Widget* ▸ *Show widget on* ▸ | Only with more than one monitor: *All monitors* / **Main monitor only** / *Display 2 (left) only*... The monitor is remembered by its identity, not its number; while it is unplugged the widget is on the main taskbar. Other monitors need *Show my taskbar on all displays* in Windows (taskbars of other programs, e.g. DisplayFusion, are not supported) |
 | *Widget* ▸ *Mirror other widgets* | **On** by default (with more than one monitor): every taskbar's widget has the same place, height and device order. Off: each taskbar's widget is on its own; right-click it on its monitor to change its place and height there, and drag its devices into an order of their own. Either way each widget is drawn for its own monitor's scaling and resolution |
 | *Widget* ▸ *Lock device positions* | **Off** by default. The devices can't be dragged on the strip or moved with *Move left / right* |
-| *Widget* ▸ *Ring style* | **Off** by default. Each device as its icon inside a ring filled clockwise to its level: green on power, red when low, otherwise in the icon's colour; the level is spread over the arc left after the top gap opens (87% fills 87% of the visible ring, never the whole thing), and the top arc opens with rounded ends and a green bolt moves into the gap, with unplugging playing the same one-second animation backwards; a custom icon sits in the middle of the ring |
+| *Widget* ▸ *Ring style* | **Off** by default. Each device as its icon inside a ring filled clockwise to its level: green on power, red when low (with *Colour by level*: the colour of the level), otherwise in the icon's colour; the level is spread over the arc left after the top gap opens (87% fills 87% of the visible ring, never the whole thing), and the top arc opens with rounded ends and a green bolt moves into the gap, with unplugging playing the same one-second animation backwards; a custom icon sits in the middle of the ring |
 | *Widget* ▸ *Show connection icons* | **Off** by default. A single small grey icon right after the percentage: Wi-Fi with a bolt for LIGHTSPEED, Wi-Fi for Wi-Fi / 2.4 GHz, the Bluetooth logo for BT, USB or HID glyphs for cable / HID. It fades in on enable and fades out on disable, in both cases |
 | *Widget* ▸ *Charging animation* | **Off** by default. A green light passes over every charging device |
+| *Widget* ▸ *Colour by level (green, yellow, red)* | **Off** by default. The percentage and the ring's arc in the colour of the level: red at or below the device's warning level, yellow up to twice it, green above (default warning 15%: 0–15 / 16–30 / 31–100%). The icon keeps its colour, the bolt and the ring on power stay green / blue, each bud of earbuds on its own; CPU / GPU / RAM are not coloured. With *Mirror other widgets* off, each monitor's widget has its own setting |
 | *Settings* ▸ *Refresh battery every* ▸ | **1 minute** / 5 / 10 / 30 minutes / 1 hour |
 | *Settings* ▸ *Refresh when a device connects or disconnects* | **On** by default; see below |
 | *Settings* ▸ *Language* ▸ | **Windows language (...)** (the default, with the language it resolves to in brackets: the Windows *display* language, or English when BatteryHub has no translation for it), or one of the languages listed. The region and format setting (date, number format) does not count: with an English Windows and Polish formats, BatteryHub is in English until you pick *Polski*. *Create your own language...* and *Open the languages folder*: see [Your own language](#translations-create-your-own-language) |

@@ -316,6 +316,8 @@ const ID_CHARGE_ANIM: usize = 214;
 const ID_RING: usize = 215;
 /// "Show connection icons": a small dongle / Bluetooth / Wi-Fi badge next to each device.
 const ID_CONNECTION_ICONS: usize = 216;
+/// "Colour by level": levels and ring arcs green / yellow / red.
+const ID_LEVEL_COLORS: usize = 217;
 
 /// Widget positions (registry WidgetLeft): next to the clock, at the left end, right after the
 /// taskbar icons, right before them (centred icons), or where it was put with the mouse.
@@ -495,6 +497,8 @@ struct App {
     /// "Charging animation": a green light passes over charging devices (since charge_t0).
     charge_anim: bool,
     charge_t0: ChargeClock,
+    /// "Colour by level": levels and ring arcs green / yellow / red (settings::LevelBand).
+    level_colors: bool,
     /// "Ring style": each device as its icon inside a ring filled to its level.
     ring: bool,
     /// Ring power transitions: from which bolt colour to which, including 100% (blue) and unplug.
@@ -768,20 +772,22 @@ struct Look {
     charge_anim: bool,
     /// "Show CPU, GPU and RAM".
     sensors: bool,
+    /// "Colour by level".
+    level_colors: bool,
     /// Devices and sensors with "Show on the taskbar" turned off.
     hidden: HashSet<String>,
 }
 
 /// The registry names of a look's switches.
-const LOOK_VALUES: [&str; 6] = ["WidgetStyle", "CompactWidget", "WidgetBackground", "ConnectionIcons", "ChargingAnimation", "SystemStats"];
+const LOOK_VALUES: [&str; 7] = ["WidgetStyle", "CompactWidget", "WidgetBackground", "ConnectionIcons", "ChargingAnimation", "SystemStats", "LevelColors"];
 
 impl Look {
-    fn switches(&self) -> [bool; 6] {
-        [self.ring, self.compact, self.background, self.badges, self.charge_anim, self.sensors]
+    fn switches(&self) -> [bool; 7] {
+        [self.ring, self.compact, self.background, self.badges, self.charge_anim, self.sensors, self.level_colors]
     }
 
-    fn from_switches([ring, compact, background, badges, charge_anim, sensors]: [bool; 6], hidden: HashSet<String>) -> Look {
-        Look { ring, compact, background, badges, charge_anim, sensors, hidden }
+    fn from_switches([ring, compact, background, badges, charge_anim, sensors, level_colors]: [bool; 7], hidden: HashSet<String>) -> Look {
+        Look { ring, compact, background, badges, charge_anim, sensors, level_colors, hidden }
     }
 }
 
@@ -2298,6 +2304,12 @@ impl App {
             let buds_low = settings::buds_low(d, threshold);
             let red_icon = settings::red_icon(SETTINGS_KEY, &d.key);
             let tint = |on: bool| if on { red } else { fg };
+            // "Colour by level": a level (and a ring's arc) in its band's colour; the icon keeps its own.
+            let bands = self.level_colors && !d.is_system();
+            let band_tint = |band: Option<settings::LevelBand>, low: bool| match band.filter(|_| bands) {
+                Some(b) => ui::band_color(b, light),
+                None => tint(low),
+            };
             // The icon in its own colour (menu: Icon colour), red over it when asked for.
             let own = settings::icon_rgb(settings::icon_color(SETTINGS_KEY, &d.key), d.vid).map(|(r, g, b)| rgb(r, g, b)).unwrap_or(fg);
             let icon_tint = |on: bool| if red_icon && on { red } else { own };
@@ -2337,7 +2349,11 @@ impl App {
                 let on_power = d.is_charging() || d.is_full();
                 let now = Instant::now();
                 let (open, fill, animating) = self.ring_charge_state(&d.key, on_power, d.percent, now);
-                let base_color = if low { red } else { own };
+                let base_color = match settings::level_band(d, threshold).filter(|_| bands) {
+                    Some(b) => ui::band_color(b, light),
+                    None if low => red,
+                    None => own,
+                };
                 // Green while charging, blue at 100%, and a blue -> normal fade on unplug.
                 let ring_color = self.ring_color(&d.key, d, light, base_color, now, animating);
                 if !animating {
@@ -2401,15 +2417,17 @@ impl App {
                 // vertical taskbar the two don't fit side by side: left over right.
                 Some(b) => {
                     let (l, r) = buds_low.unwrap_or((low, low));
+                    let (lb, rb) = settings::bud_bands(d, threshold).unwrap_or((None, None));
+                    let colors = (band_tint(lb, l), band_tint(rb, r));
                     let ml = self.level_mask(&format!("{}/L", d.key), &format!("{}%", b.left), b.left, text, light);
                     let mr = self.level_mask(&format!("{}/R", d.key), &format!("{}%", b.right), b.right, text, light);
                     if vertical {
                         let at = ml.h;
-                        Piece::split(Some(i), stack_masks(&ml, &mr, px(1.0)), at, true, (tint(l), tint(r)), alpha, gap)
+                        Piece::split(Some(i), stack_masks(&ml, &mr, px(1.0)), at, true, colors, alpha, gap)
                     } else {
                         let m = self.level_mask(&d.key, &format!("{}% {}%", b.left, b.right), b.left + b.right, text, light);
                         let at = ml.w + (m.w - ml.w - mr.w).max(0) / 2;
-                        Piece::split(Some(i), m, at, false, (tint(l), tint(r)), alpha, gap)
+                        Piece::split(Some(i), m, at, false, colors, alpha, gap)
                     }
                 }
                 None => {
@@ -2420,7 +2438,8 @@ impl App {
                     } else {
                         "?".into()
                     };
-                    Piece::new(Some(i), self.level_mask(&d.key, &t, d.percent, text, light), tint(low), alpha, gap)
+                    let color = band_tint(settings::level_band(d, threshold), low);
+                    Piece::new(Some(i), self.level_mask(&d.key, &t, d.percent, text, light), color, alpha, gap)
                 }
             };
             pieces.push(piece);
@@ -2870,7 +2889,7 @@ impl App {
     }
 
     fn main_look(&self) -> Look {
-        Look::from_switches([self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled], self.hidden.clone())
+        Look::from_switches([self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled, self.level_colors], self.hidden.clone())
     }
 
     /// Whether the widgets of `bar` keep settings of their own.
@@ -2931,7 +2950,7 @@ impl App {
                 if let Some(device) = device {
                     settings::set_hidden(SETTINGS_KEY, device, look.hidden.contains(device));
                 }
-                [self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled] = look.switches();
+                [self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled, self.level_colors] = look.switches();
                 self.hidden = look.hidden;
             }
         }
@@ -2958,9 +2977,9 @@ impl App {
     /// Draws with the look of one widget, the main one's put back afterwards.
     fn with_look(&mut self, look: &Look, draw: impl FnOnce(&mut App)) {
         let main = self.main_look().switches();
-        [self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled] = look.switches();
+        [self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled, self.level_colors] = look.switches();
         draw(self);
-        [self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled] = main;
+        [self.ring, self.compact, self.background, self.connection_icons, self.charge_anim, self.sys_enabled, self.level_colors] = main;
     }
 
     /// `strip` is a sensors' widget.
@@ -6444,6 +6463,7 @@ impl App {
         self.mirroring = batteryhub::util::reg_get_dword(SETTINGS_KEY, "MirrorWidgets").is_none_or(|v| v != 0);
         self.lock_order = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LockDeviceOrder").unwrap_or(0) != 0;
         self.charge_anim = batteryhub::util::reg_get_dword(SETTINGS_KEY, "ChargingAnimation").unwrap_or(0) != 0;
+        self.level_colors = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LevelColors").unwrap_or(0) != 0;
         self.ring = batteryhub::util::reg_get_dword(SETTINGS_KEY, "WidgetStyle").unwrap_or(0) == 1;
         self.connection_icons = batteryhub::util::reg_get_dword(SETTINGS_KEY, "ConnectionIcons").unwrap_or(0) != 0;
         settings::ORDER_LOCKED.store(self.lock_order, std::sync::atomic::Ordering::Relaxed);
@@ -7317,6 +7337,8 @@ unsafe fn show_menu(from: Option<HWND>) {
                 icons.set(widget, ID_RING as u32, false, ui::glyph::RING);
                 let _ = AppendMenuW(widget, MF_STRING | check(charge_anim), ID_CHARGE_ANIM, &windows::core::HSTRING::from(tr("Charging animation")));
                 icons.set(widget, ID_CHARGE_ANIM as u32, false, ui::glyph::BOLT);
+                let _ = AppendMenuW(widget, MF_STRING | check(look.level_colors), ID_LEVEL_COLORS, &windows::core::HSTRING::from(tr("Colour by level (green, yellow, red)")));
+                icons.set(widget, ID_LEVEL_COLORS as u32, false, ui::glyph::COLOR);
                 let _ = AppendMenuW(widget, MF_STRING | check(connection_icons), ID_CONNECTION_ICONS, &windows::core::HSTRING::from(tr("Show connection icons")));
                 icons.set(widget, ID_CONNECTION_ICONS as u32, false, ui::glyph::WIFI);
                 let n = GetMenuItemCount(Some(menu));
@@ -7518,6 +7540,9 @@ unsafe fn show_menu(from: Option<HWND>) {
                 }
                 ID_CHARGE_ANIM => {
                     with_app(|a| a.set_look(target, None, |l| l.charge_anim = !l.charge_anim));
+                }
+                ID_LEVEL_COLORS => {
+                    with_app(|a| a.set_look(target, None, |l| l.level_colors = !l.level_colors));
                 }
                 ID_CONNECTION_ICONS => {
                     with_app(|a| {
@@ -9133,7 +9158,10 @@ mod tests {
     #[test]
     fn a_look_keeps_its_switches_in_order() {
         let look = Look { compact: true, sensors: true, ..Default::default() };
-        assert_eq!(look.switches(), [false, true, false, false, false, true]);
+        assert_eq!(look.switches(), [false, true, false, false, false, true, false]);
+        assert_eq!(Look::from_switches(look.switches(), HashSet::new()), look);
+        let look = Look { level_colors: true, ..Default::default() };
+        assert_eq!(look.switches(), [false, false, false, false, false, false, true]);
         assert_eq!(Look::from_switches(look.switches(), HashSet::new()), look);
     }
 
@@ -9366,6 +9394,54 @@ mod tests {
     fn pieces_of(app: &mut App, d: DeviceStatus) -> Vec<Piece> {
         let item = Item { key: d.key.clone(), dev: Some(d), vis: Some(0), f: 1.0, p: 1.0 };
         app.pieces(&[item], 1.0, false)
+    }
+
+    #[test]
+    fn level_colours_paint_the_number() {
+        use settings::LevelBand::*;
+        let white = rgb(255, 255, 255);
+        let mut app = App::default();
+        // Off (the default): as before.
+        assert_eq!(pieces_of(&mut app, speaker(50))[1].color, white);
+        app.level_colors = true;
+        assert_eq!(pieces_of(&mut app, speaker(50))[1].color, ui::band_color(High, false));
+        assert_eq!(pieces_of(&mut app, speaker(25))[1].color, ui::band_color(Mid, false));
+        assert_eq!(pieces_of(&mut app, speaker(10))[1].color, ui::band_color(Low, false));
+        // The icon keeps its colour.
+        assert_eq!(pieces_of(&mut app, speaker(25))[0].color, white);
+        // On power: the normal colour, and the green bolt.
+        let p = pieces_of(&mut app, DeviceStatus { charging: true, ..speaker(25) });
+        assert_eq!(p[1].color, white);
+        assert_eq!(p.last().unwrap().color, ui::charging_color(false));
+    }
+
+    #[test]
+    fn level_colours_paint_the_ring_arc_only() {
+        let mut app = App { ring: true, level_colors: true, ..Default::default() };
+        let p = pieces_of(&mut app, speaker(25));
+        assert_eq!(p[0].second.as_ref().unwrap().1, ui::band_color(settings::LevelBand::Mid, false));
+        assert_eq!(p[0].color, rgb(255, 255, 255));
+        // On power the arc stays green.
+        let p = pieces_of(&mut app, DeviceStatus { charging: true, ..speaker(25) });
+        assert_eq!(p[0].second.as_ref().unwrap().1, ui::charging_color(false));
+    }
+
+    #[test]
+    fn level_colours_give_each_bud_its_own() {
+        use settings::LevelBand::*;
+        let mut app = App { level_colors: true, ..Default::default() };
+        let buds = batteryhub::device::Buds { left: 50, right: 10, ..Default::default() };
+        let d = DeviceStatus { kind: DeviceKind::Earbuds, buds: Some(buds), ..speaker(10) };
+        let p = pieces_of(&mut app, d);
+        assert_eq!(p[1].color, ui::band_color(High, false));
+        assert_eq!(p[1].second.as_ref().unwrap().1, ui::band_color(Low, false));
+    }
+
+    #[test]
+    fn level_colours_leave_the_sensors_alone() {
+        let mut app = App { level_colors: true, ..Default::default() };
+        let cpu = DeviceStatus { kind: DeviceKind::Cpu, ..speaker(90) };
+        assert_eq!(pieces_of(&mut app, cpu)[1].color, rgb(255, 255, 255));
     }
 
     #[test]

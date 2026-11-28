@@ -60,6 +60,7 @@ Change position (move it, then click) = Schimbă poziția (mută, apoi fă clic)
 Charge ended {when}. = Încărcarea s-a încheiat {when}.
 Charging = Se încarcă
 Charging animation = Animație de încărcare
+Colour by level (green, yellow, red) = Culoare după nivel (verde, galben, roșu)
 Charging history = Istoricul încărcărilor
 Charging. The time to full needs a measured charge first. = Se încarcă. Estimarea timpului până la încărcarea completă necesită mai întâi o încărcare măsurată.
 Check for updates... = Verifică actualizările...

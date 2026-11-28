@@ -52,6 +52,38 @@ pub fn is_low(s: &DeviceStatus, threshold: i32) -> bool {
     !s.charging && !s.is_full() && s.connected && s.percent >= 0 && s.percent <= threshold
 }
 
+/// "Colour by level": red at or below the device's warning level, yellow up to twice that, green
+/// above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelBand {
+    Low,
+    Mid,
+    High,
+}
+
+pub fn band_of(level: i32, threshold: i32) -> LevelBand {
+    if level <= threshold {
+        LevelBand::Low
+    } else if level <= threshold * 2 {
+        LevelBand::Mid
+    } else {
+        LevelBand::High
+    }
+}
+
+/// The band of a device's level, under the same conditions as `is_low` (on battery, connected,
+/// with a level); None otherwise.
+pub fn level_band(s: &DeviceStatus, threshold: i32) -> Option<LevelBand> {
+    (!s.charging && !s.is_full() && s.connected && s.percent >= 0).then(|| band_of(s.percent, threshold))
+}
+
+/// Earbuds: the band of each bud (left, right), as `buds_low` judges each bud.
+pub fn bud_bands(s: &DeviceStatus, threshold: i32) -> Option<(Option<LevelBand>, Option<LevelBand>)> {
+    let b = s.buds?;
+    let band = |v: i32, c: bool| (s.connected && !c && v >= 0).then(|| band_of(v, threshold));
+    Some((band(b.left, b.left_charging), band(b.right, b.right_charging)))
+}
+
 /// Earbuds: (left low, right low), each bud by its own level and charging state.
 pub fn buds_low(s: &DeviceStatus, threshold: i32) -> Option<(bool, bool)> {
     let b = s.buds?;
@@ -1109,6 +1141,44 @@ fn hs(s: &str) -> windows::core::HSTRING {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::Buds;
+
+    #[test]
+    fn level_bands_follow_the_warning_level() {
+        assert_eq!(band_of(15, 15), LevelBand::Low);
+        assert_eq!(band_of(16, 15), LevelBand::Mid);
+        assert_eq!(band_of(30, 15), LevelBand::Mid);
+        assert_eq!(band_of(31, 15), LevelBand::High);
+        assert_eq!(band_of(0, 15), LevelBand::Low);
+        assert_eq!(band_of(40, 20), LevelBand::Mid);
+        assert_eq!(band_of(41, 20), LevelBand::High);
+        // Warning at 50%: yellow up to 100%, never green.
+        assert_eq!(band_of(100, 50), LevelBand::Mid);
+    }
+
+    #[test]
+    fn no_band_on_power_or_without_a_level() {
+        let d = |percent, charging, connected| DeviceStatus { percent, charging, connected, ..Default::default() };
+        assert_eq!(level_band(&d(50, false, true), 15), Some(LevelBand::High));
+        assert_eq!(level_band(&d(10, true, true), 15), None);
+        assert_eq!(level_band(&d(10, false, false), 15), None);
+        assert_eq!(level_band(&d(-1, false, true), 15), None);
+        assert_eq!(level_band(&DeviceStatus { full: true, ..d(100, false, true) }, 15), None);
+    }
+
+    #[test]
+    fn each_bud_has_its_own_band() {
+        let buds = |left, right, right_charging| DeviceStatus {
+            connected: true,
+            percent: i32::min(left, right),
+            buds: Some(Buds { left, right, right_charging, ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(bud_bands(&buds(50, 10, false), 15), Some((Some(LevelBand::High), Some(LevelBand::Low))));
+        assert_eq!(bud_bands(&buds(50, 10, true), 15), Some((Some(LevelBand::High), None)));
+        assert_eq!(bud_bands(&buds(50, -1, false), 15), Some((Some(LevelBand::High), None)));
+        assert_eq!(bud_bands(&DeviceStatus { connected: true, percent: 50, ..Default::default() }, 15), None);
+    }
 
     #[test]
     fn card_on_click_does_not_depend_on_hover_mode() {
