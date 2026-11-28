@@ -97,6 +97,9 @@ const RING_GAP: f32 = 0.2;
 /// One pass of the charging animation over a device.
 const CHARGE_SWEEP_MS: f32 = 1800.0;
 const LEFT_PROBES: u8 = 4;
+/// Checks of the taskbar's items after its icons were aligned anew: Explorer moves them (and the
+/// weather button) over a second or two.
+const ALIGN_PROBES: u8 = 12;
 /// How old the taskbar's items may be when checking room for the widget: next to the icons they
 /// move all the time; next to the clock only a window opening or closing changes the room (the
 /// shell hook marks the answer stale then), so this is only a fallback.
@@ -601,6 +604,8 @@ struct App {
     mirror_glides: RefCell<Vec<(HWND, POINT, POINT, Instant)>>,
     /// Checks of the taskbar's left end left after a window opened or closed.
     left_probes: u8,
+    /// The taskbar icons' alignment last seen (centred), to look at the items again when it changes.
+    centred: Option<bool>,
     /// Per taskbar: whether the widget fits there without covering a task button (false: hidden
     /// there). Taskbars missing here have room as far as known.
     rooms: RefCell<HashMap<isize, bool>>,
@@ -3414,6 +3419,15 @@ impl App {
         }
         if std::env::var_os("BH_FORCE_FALLBACK").is_some() {
             return;
+        }
+        // Icons aligned anew: the weather button and the task buttons move with no window opening
+        // or closing, so look at the taskbar's items again while they move.
+        if alignment_changed(&mut self.centred, taskbar_centred()) && !self.vertical && !self.fallback {
+            batteryhub::tray_probe::left_refresh_soon();
+            self.left_probes = ALIGN_PROBES;
+            unsafe {
+                SetTimer(Some(self.main), TIMER_LEFT_PROBE, 200, None);
+            }
         }
         if self.icons_mode {
             // Notification-area icons by choice: Windows owns their place and order.
@@ -8373,6 +8387,14 @@ fn column_layout(pieces: &[(Option<usize>, i32, i32)], w: i32, pad: i32, line_ga
     (out, h, hits)
 }
 
+/// Whether the taskbar icons' alignment (`centred`) differs from the one seen before (`last`,
+/// updated); the first look only learns it.
+fn alignment_changed(last: &mut Option<bool>, centred: bool) -> bool {
+    let changed = last.is_some_and(|l| l != centred);
+    *last = Some(centred);
+    changed
+}
+
 /// Where a strip `w` wide that would start at `left` sits clear of `others` (`gap` px from them):
 /// moved left past whatever is in its way, but never left of `floor` (the end of the task
 /// buttons). When it would have to go further, it stays at `left` and the room check finds no room.
@@ -9529,6 +9551,18 @@ mod tests {
         // The task buttons reach 1320: left of the weather button there are only 114 px. Moving
         // further would put it among or before the task buttons, so it stays (no room there).
         assert_eq!(clear_spot(1417, 179, 4, &left_aligned_bar(1320), 1320 + 4), 1417);
+    }
+
+    #[test]
+    fn a_new_taskbar_alignment_is_noticed_once() {
+        let mut last = None;
+        // The first look only learns it.
+        assert!(!alignment_changed(&mut last, true));
+        assert!(!alignment_changed(&mut last, true));
+        // Centred -> left, then left -> centred.
+        assert!(alignment_changed(&mut last, false));
+        assert!(!alignment_changed(&mut last, false));
+        assert!(alignment_changed(&mut last, true));
     }
 
     #[test]

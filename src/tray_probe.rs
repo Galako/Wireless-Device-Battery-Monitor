@@ -325,7 +325,7 @@ fn items(bar: HWND, bar_rect: RECT, notify: HWND, msg: u32, max_age: Duration) -
         let mut g = LEFT.lock().unwrap_or_else(|e| e.into_inner());
         let m = g.get_or_insert_with(HashMap::new);
         match m.get(&key) {
-            Some(e) if e.bar == r => (Some(e.items.clone()), e.at.elapsed() >= max_age || e.generation != generation),
+            Some(e) if same_bar(e.bar, r) => (Some(e.items.clone()), e.at.elapsed() >= max_age || e.generation != generation),
             _ => (None, true),
         }
     };
@@ -336,17 +336,20 @@ fn items(bar: HWND, bar_rect: RECT, notify: HWND, msg: u32, max_age: Duration) -
             let (mut labelled, mut tray) = probe_items(key).unwrap_or_default();
             labelled.sort();
             tray.sort();
-            let items: Vec<(i32, i32)> = labelled.iter().map(|&(l, r, _)| (l, r)).collect();
+            let blind = labelled.is_empty() && tray.is_empty();
             let changed = {
                 let mut g = LEFT.lock().unwrap_or_else(|e| e.into_inner());
                 let m = g.get_or_insert_with(HashMap::new);
+                let old = m.get(&key).filter(|o| same_bar(o.bar, r)).map(|o| o.items.clone());
+                let items = settled(old.as_deref(), labelled.iter().map(|&(l, r, _)| (l, r)).collect(), &tray);
                 let old = m.insert(key, LeftEntry { bar: r, items: items.clone(), at: Instant::now(), generation });
                 m.retain(|_, e| e.at.elapsed() < Duration::from_secs(600));
-                old.is_none_or(|o| o.items != items || o.bar != r)
+                old.is_none_or(|o| o.items != items || !same_bar(o.bar, r))
             };
             // A microphone / location / camera icon can appear without any task button changing.
-            // Every cached tray edge is then out of date, including the other monitors'.
-            let tray_changed = {
+            // Every cached tray edge is then out of date, including the other monitors'. An answer
+            // that saw nothing (see `settled`) tells nothing about them either.
+            let tray_changed = !blind && {
                 let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
                 let c = g.get_or_insert_with(Cache::default);
                 let old = c.tray.insert(key, tray.clone());
@@ -367,6 +370,22 @@ fn items(bar: HWND, bar_rect: RECT, notify: HWND, msg: u32, max_age: Duration) -
         });
     }
     known
+}
+
+/// The same taskbar (left, top, right, bottom) as far as its items' x go: same width and height,
+/// wherever it is up or down. A taskbar that hides automatically slides out and back in that way.
+fn same_bar(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 == b.0 && a.2 == b.2 && a.3 - a.1 == b.3 - b.1
+}
+
+/// The taskbar's items after an answer: a taskbar always has its Start button, so an answer
+/// with no items and no notification-area icons is UI Automation not seeing it (hidden, or
+/// being laid out again), and the items known before (`old`) stay.
+fn settled(old: Option<&[(i32, i32)]>, items: Vec<(i32, i32)>, tray: &[(i32, i32)]) -> Vec<(i32, i32)> {
+    match old {
+        Some(old) if items.is_empty() && tray.is_empty() => old.to_vec(),
+        _ => items,
+    }
 }
 
 /// From the taskbar's items (left, right), sorted or not: the end of the run of items that starts
@@ -522,6 +541,29 @@ mod tests {
         // A second monitor's taskbar to the left of the main one.
         assert_eq!(left_chain_end(&[(-1920, -1876), (-1876, -1832)], -1920, 48), -1832);
         assert_eq!(left_chain_end(&[], 5, 48), 5);
+    }
+
+    #[test]
+    fn a_taskbar_sliding_in_or_out_is_the_same_taskbar() {
+        let shown = (0, 1032, 1920, 1080);
+        // Hidden automatically: moved down, same width and height. Its items keep their x.
+        assert!(same_bar(shown, (0, 1078, 1920, 1126)));
+        assert!(same_bar(shown, shown));
+        // Taller (other icon size or DPI) or wider: its items moved.
+        assert!(!same_bar(shown, (0, 1020, 1920, 1080)));
+        assert!(!same_bar(shown, (0, 1032, 1910, 1080)));
+    }
+
+    #[test]
+    fn an_empty_answer_keeps_the_items_known_before() {
+        let known = vec![(0, 55), (55, 99), (1434, 1586)];
+        // UI Automation saw nothing (taskbar hidden, or being laid out again): not an answer.
+        assert_eq!(settled(Some(&known), vec![], &[]), known);
+        // A real answer replaces them, also one with only notification-area icons.
+        assert_eq!(settled(Some(&known), vec![(0, 55)], &[]), vec![(0, 55)]);
+        assert_eq!(settled(Some(&known), vec![], &[(1598, 1630)]), Vec::<(i32, i32)>::new());
+        // Nothing known yet: the empty answer is all there is.
+        assert_eq!(settled(None, vec![], &[]), Vec::<(i32, i32)>::new());
     }
 
     #[test]
